@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/andybalholm/brotli"
@@ -131,17 +132,21 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 	modifyFunc := func(res *http.Response) error {
 		contentType := res.Header.Get("Content-Type")
 		if strings.Contains(contentType, "text/javascript") {
+			var err error
 			contentEncoding := res.Header.Get("Content-Encoding")
 			switch contentEncoding {
 			case "gzip":
 				// log.Println("ContentEncoding : ", contentEncoding, " Path : ", originalPath)
-				modifyGzipBody(res, originalScheme, originalHost)
+				err = modifyGzipBody(res, originalScheme, originalHost)
 			case "br":
 				// log.Println("ContentEncoding : ", contentEncoding, " Path : ", originalPath)
-				modifyBrBody(res, originalScheme, originalHost)
+				err = modifyBrBody(res, originalScheme, originalHost)
 			default:
 				log.Println("ContentEncoding default : ", contentEncoding, " Path : ", originalPath)
-				modifyDefaultBody(res, originalScheme, originalHost)
+				err = modifyDefaultBody(res, originalScheme, originalHost)
+			}
+			if err != nil {
+				return fmt.Errorf("modify response body (%s) for %s: %w", contentEncoding, originalPath, err)
 			}
 		}
 
@@ -200,7 +205,10 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 	}
 	errorHandler := func(res http.ResponseWriter, req *http.Request, err error) {
 		log.Println("代理异常 ：", err)
-		res.Write([]byte(err.Error()))
+		res.WriteHeader(http.StatusBadGateway)
+		if _, writeErr := res.Write([]byte(err.Error())); writeErr != nil {
+			log.Println("代理异常响应写入失败 ：", writeErr)
+		}
 	}
 
 	// tr := &http.Transport{
@@ -219,7 +227,23 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 	}
 
 	// socks
-	if SOCKS_URL != "" {
+	if tr := getSocksTransport(); tr != nil {
+		reverseProxy.Transport = tr
+	}
+
+	return reverseProxy
+}
+
+var (
+	socksTransport     *http.Transport
+	socksTransportOnce sync.Once
+)
+
+func getSocksTransport() *http.Transport {
+	socksTransportOnce.Do(func() {
+		if SOCKS_URL == "" {
+			return
+		}
 		var socksAuth *proxy.Auth
 		if SOCKS_USER != "" && SOCKS_PWD != "" {
 			socksAuth = &proxy.Auth{
@@ -229,15 +253,13 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 		}
 		s5Proxy, err := proxy.SOCKS5("tcp", SOCKS_URL, socksAuth, proxy.Direct)
 		if err != nil {
-			panic(err)
+			log.Fatalln("SOCKS5 代理配置错误 ：", err)
 		}
-		tr := &http.Transport{
+		socksTransport = &http.Transport{
 			Dial: s5Proxy.Dial,
 		}
-		reverseProxy.Transport = tr
-	}
-
-	return reverseProxy
+	})
+	return socksTransport
 }
 
 // return cookie index and cookie
@@ -255,9 +277,7 @@ func getRandCookie(req *http.Request) (int, string) {
 		tmpIndex, err := strconv.Atoi(ckRandIndex.Value)
 		if err != nil {
 			log.Println("ckRandIndex err ：", err)
-			return 0, ""
-		}
-		if tmpIndex < utLen {
+		} else if tmpIndex >= 0 && tmpIndex < utLen {
 			return tmpIndex, USER_TOKEN_LIST[tmpIndex]
 		}
 	}
@@ -336,7 +356,9 @@ func modifyGzipBody(res *http.Response, originalScheme string, originalHost stri
 func modifyBrBody(res *http.Response, originalScheme string, originalHost string) error {
 	reader := brotli.NewReader(res.Body)
 	var uncompressed bytes.Buffer
-	uncompressed.ReadFrom(reader)
+	if _, err := uncompressed.ReadFrom(reader); err != nil {
+		return err
+	}
 
 	originalBody := uncompressed.String()
 
@@ -347,8 +369,12 @@ func modifyBrBody(res *http.Response, originalScheme string, originalHost string
 	// br 压缩
 	var buf bytes.Buffer
 	writer := brotli.NewWriter(&buf)
-	writer.Write(modifiedBody)
-	writer.Close()
+	if _, err := writer.Write(modifiedBody); err != nil {
+		return err
+	}
+	if err := writer.Close(); err != nil {
+		return err
+	}
 
 	// 修改 Content-Length 头
 	// res.ContentLength = int64(buf.Len())

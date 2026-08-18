@@ -40,7 +40,9 @@ func initUserToken() {
 	for _, env := range os.Environ() {
 		if strings.HasPrefix(env, USER_TOKEN_ENV_NAME_PREFIX) {
 			parts := strings.SplitN(env, "=", 2)
-			USER_TOKEN_LIST = append(USER_TOKEN_LIST, parts[1])
+			if len(parts) == 2 && parts[1] != "" {
+				USER_TOKEN_LIST = append(USER_TOKEN_LIST, parts[1])
+			}
 		}
 	}
 }
