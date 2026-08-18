@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"math/rand"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -83,7 +84,8 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 
 		// 同一会话尽量保持相同的随机IP
 		ckRandIP, _ := req.Cookie(RAND_IP_COOKIE_NAME)
-		if ckRandIP != nil && ckRandIP.Value != "" {
+		// 仅接受合法 ip ，避免客户端伪造内容注入上游请求头
+		if ckRandIP != nil && net.ParseIP(ckRandIP.Value) != nil {
 			randIP = ckRandIP.Value
 		}
 		if randIP == "" {
@@ -156,9 +158,11 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 		// 设置服务器 cookie 对应索引
 		if resCKRandIndex != "" {
 			ckRandIndex := &http.Cookie{
-				Name:  RAND_COOKIE_INDEX_NAME,
-				Value: resCKRandIndex,
-				Path:  "/",
+				Name:     RAND_COOKIE_INDEX_NAME,
+				Value:    resCKRandIndex,
+				Path:     "/",
+				HttpOnly: true,
+				SameSite: http.SameSiteLaxMode,
 			}
 			res.Header.Set("Set-Cookie", ckRandIndex.String())
 		}
@@ -183,11 +187,12 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 
 		// 设置随机ip cookie
 		ckRandIP := &http.Cookie{
-			Name:  RAND_IP_COOKIE_NAME,
-			Value: randIP,
-			Path:  "/",
+			Name:     RAND_IP_COOKIE_NAME,
+			Value:    randIP,
+			Path:     "/",
+			SameSite: http.SameSiteLaxMode,
 		}
-		res.Header.Set("Set-Cookie", ckRandIP.String())
+		res.Header.Add("Set-Cookie", ckRandIP.String())
 
 		// 跨域
 		// if IS_DEBUG_MODE {
@@ -199,8 +204,10 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 		return nil
 	}
 	errorHandler := func(res http.ResponseWriter, req *http.Request, err error) {
+		// 详细错误只记录到日志，避免泄露上游地址、socks 代理等内部信息
 		log.Println("代理异常 ：", err)
-		res.Write([]byte(err.Error()))
+		res.WriteHeader(http.StatusBadGateway)
+		res.Write([]byte("proxy error"))
 	}
 
 	// tr := &http.Transport{
@@ -257,7 +264,7 @@ func getRandCookie(req *http.Request) (int, string) {
 			log.Println("ckRandIndex err ：", err)
 			return 0, ""
 		}
-		if tmpIndex < utLen {
+		if tmpIndex >= 0 && tmpIndex < utLen {
 			return tmpIndex, USER_TOKEN_LIST[tmpIndex]
 		}
 	}

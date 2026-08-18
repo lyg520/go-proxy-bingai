@@ -2,6 +2,7 @@ package helper
 
 import (
 	"adams549659584/go-proxy-bingai/common"
+	"crypto/subtle"
 	"encoding/json"
 	"net/http"
 )
@@ -19,6 +20,7 @@ func CommonResult(w http.ResponseWriter, code int, msg string, data interface{})
 		Data:    data,
 	}
 	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
 	err := json.NewEncoder(w).Encode(res)
 	if err != nil {
 		return err
@@ -39,10 +41,12 @@ func UnauthorizedResult(w http.ResponseWriter) error {
 }
 
 func CheckAuth(r *http.Request) bool {
-	isAuth := true
-	if len(common.AUTH_KEY) > 0 {
-		ckAuthKey, _ := r.Cookie(common.AUTH_KEY_COOKIE_NAME)
-		isAuth = ckAuthKey != nil && len(ckAuthKey.Value) > 0 && common.AUTH_KEY == ckAuthKey.Value
+	if len(common.AUTH_KEY) == 0 {
+		return true
 	}
-	return isAuth
+	ckAuthKey, _ := r.Cookie(common.AUTH_KEY_COOKIE_NAME)
+	if ckAuthKey == nil {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(ckAuthKey.Value), []byte(common.AUTH_KEY)) == 1
 }
