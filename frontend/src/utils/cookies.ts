@@ -16,8 +16,13 @@ export function set(name: string, value: string, minutes = 0, path = '/', domain
   document.cookie = cookie;
 }
 
+export function remove(name: string, path = '/', domain = '') {
+  set(name, '', -1, path, domain);
+}
+
 const cookies = {
   get,
   set,
+  remove,
 };
 export default cookies;

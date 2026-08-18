@@ -9,14 +9,10 @@ const { isShowChatServiceSelectModal, sydneyConfigs, selectedSydneyBaseUrl } = s
 const message = useMessage();
 
 const checkSydneyConfig = async (config: SydneyConfig) => {
-  config.isUsable = undefined;
-  config.delay = undefined;
-  const checkResult = await chatStore.checkSydneyConfig(config);
+  const checkResult = await chatStore.checkAndApplySydneyConfig(config);
   if (checkResult.errorMsg) {
     message.error(checkResult.errorMsg);
   }
-  config.isUsable = checkResult.isUsable;
-  config.delay = checkResult.delay;
 };
 
 const selectSydneyConfig = (config: SydneyConfig) => {

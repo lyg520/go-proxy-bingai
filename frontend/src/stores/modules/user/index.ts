@@ -49,7 +49,7 @@ export const useUserStore = defineStore(
         await sleep(300);
         tryCount += 1;
         console.log(`开始第 ${tryCount} 次重试创建会话ID`);
-        cookies.set(randIpCookieName, '', -1);
+        cookies.remove(randIpCookieName);
         tryCreateConversationId(tryCount);
       }
     };
@@ -101,9 +101,7 @@ export const useUserStore = defineStore(
     };
 
     const resetCache = async () => {
-      cookies.set(userTokenCookieName, '', -1);
-      cookies.set(randIpCookieName, '', -1);
-      cookies.set(authKeyCookieName, '', -1);
+      [userTokenCookieName, randIpCookieName, authKeyCookieName].forEach((cookieName) => cookies.remove(cookieName));
       await clearCache();
     };
 

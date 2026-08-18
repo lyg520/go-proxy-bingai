@@ -219,10 +219,14 @@ var IP_RANGE = [][]string{
 	{"15.248.72.0", "16.0.89.255"},     //528,896
 }
 
+// newRand 根据当前时间创建随机数生成器
+func newRand() *rand.Rand {
+	return rand.New(rand.NewSource(time.Now().UnixNano()))
+}
+
 // 获取真实有效的随机IP
 func GetRandomIP() string {
-	seed := time.Now().UnixNano()
-	rng := rand.New(rand.NewSource(seed))
+	rng := newRand()
 
 	// 生成随机索引
 	randomIndex := rng.Intn(len(IP_RANGE))

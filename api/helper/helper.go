@@ -38,6 +38,15 @@ func UnauthorizedResult(w http.ResponseWriter) error {
 	return ErrorResult(w, http.StatusUnauthorized, "unauthorized")
 }
 
+// RequireAuth 未授权时写入未授权响应并返回 false
+func RequireAuth(w http.ResponseWriter, r *http.Request) bool {
+	if CheckAuth(r) {
+		return true
+	}
+	UnauthorizedResult(w)
+	return false
+}
+
 func CheckAuth(r *http.Request) bool {
 	isAuth := true
 	if len(common.AUTH_KEY) > 0 {
