@@ -7,8 +7,7 @@ import (
 )
 
 func Sydney(w http.ResponseWriter, r *http.Request) {
-	if !helper.CheckAuth(r) {
-		helper.UnauthorizedResult(w)
+	if !helper.RequireAuth(w, r) {
 		return
 	}
 	common.NewSingleHostReverseProxy(common.BING_SYDNEY_URL).ServeHTTP(w, r)

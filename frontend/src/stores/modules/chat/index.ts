@@ -79,14 +79,18 @@ export const useChatStore = defineStore(
       }
     };
 
+    // 检测并将结果回写到对应配置
+    const checkAndApplySydneyConfig = async (config: SydneyConfig) => {
+      config.isUsable = undefined;
+      config.delay = undefined;
+      const checkResult = await checkSydneyConfig(config);
+      config.isUsable = checkResult.isUsable;
+      config.delay = checkResult.delay;
+      return checkResult;
+    };
+
     const checkAllSydneyConfig = async () => {
-      const checkAllConfigPromises = sydneyConfigs.value
-        .filter((x) => x.baseUrl)
-        .map(async (config) => {
-          const checkResult = await checkSydneyConfig(config);
-          config.isUsable = checkResult.isUsable;
-          config.delay = checkResult.delay;
-        });
+      const checkAllConfigPromises = sydneyConfigs.value.filter((x) => x.baseUrl).map(checkAndApplySydneyConfig);
       await Promise.all(checkAllConfigPromises);
     };
 
@@ -95,6 +99,7 @@ export const useChatStore = defineStore(
       sydneyConfigs,
       selectedSydneyBaseUrl,
       checkSydneyConfig,
+      checkAndApplySydneyConfig,
       checkAllSydneyConfig,
     };
   },

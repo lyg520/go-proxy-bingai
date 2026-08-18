@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/andybalholm/brotli"
 	"golang.org/x/net/proxy"
@@ -132,17 +130,12 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 		contentType := res.Header.Get("Content-Type")
 		if strings.Contains(contentType, "text/javascript") {
 			contentEncoding := res.Header.Get("Content-Encoding")
-			switch contentEncoding {
-			case "gzip":
-				// log.Println("ContentEncoding : ", contentEncoding, " Path : ", originalPath)
-				modifyGzipBody(res, originalScheme, originalHost)
-			case "br":
-				// log.Println("ContentEncoding : ", contentEncoding, " Path : ", originalPath)
-				modifyBrBody(res, originalScheme, originalHost)
-			default:
+			codec, ok := BODY_CODEC_MAP[contentEncoding]
+			if !ok {
 				log.Println("ContentEncoding default : ", contentEncoding, " Path : ", originalPath)
-				modifyDefaultBody(res, originalScheme, originalHost)
+				codec = plainBodyCodec
 			}
+			modifyResBody(res, originalScheme, originalHost, codec)
 		}
 
 		// 修改响应 cookie 域
@@ -155,12 +148,7 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 
 		// 设置服务器 cookie 对应索引
 		if resCKRandIndex != "" {
-			ckRandIndex := &http.Cookie{
-				Name:  RAND_COOKIE_INDEX_NAME,
-				Value: resCKRandIndex,
-				Path:  "/",
-			}
-			res.Header.Set("Set-Cookie", ckRandIndex.String())
+			setResCookie(res, RAND_COOKIE_INDEX_NAME, resCKRandIndex)
 		}
 
 		// 删除 CSP
@@ -182,12 +170,7 @@ func NewSingleHostReverseProxy(target *url.URL) *httputil.ReverseProxy {
 		}
 
 		// 设置随机ip cookie
-		ckRandIP := &http.Cookie{
-			Name:  RAND_IP_COOKIE_NAME,
-			Value: randIP,
-			Path:  "/",
-		}
-		res.Header.Set("Set-Cookie", ckRandIP.String())
+		setResCookie(res, RAND_IP_COOKIE_NAME, randIP)
 
 		// 跨域
 		// if IS_DEBUG_MODE {
@@ -261,9 +244,7 @@ func getRandCookie(req *http.Request) (int, string) {
 			return tmpIndex, USER_TOKEN_LIST[tmpIndex]
 		}
 	}
-	seed := time.Now().UnixNano()
-	rng := rand.New(rand.NewSource(seed))
-	randIndex := rng.Intn(len(USER_TOKEN_LIST))
+	randIndex := newRand().Intn(len(USER_TOKEN_LIST))
 	return randIndex, USER_TOKEN_LIST[randIndex]
 }
 
@@ -292,66 +273,66 @@ func replaceResBody(originalBody string, originalScheme string, originalHost str
 	return modifiedBodyStr
 }
 
-func modifyGzipBody(res *http.Response, originalScheme string, originalHost string) error {
-	gz, err := gzip.NewReader(res.Body)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
+// bodyCodec 响应体压缩编解码
+type bodyCodec struct {
+	newReader func(r io.Reader) (io.Reader, error)
+	newWriter func(w io.Writer) io.WriteCloser
+}
 
-	bodyByte, err := io.ReadAll(gz)
-	if err != nil {
-		return err
-	}
-	originalBody := string(bodyByte)
-	modifiedBodyStr := replaceResBody(originalBody, originalScheme, originalHost)
-	// 修改响应内容
-	modifiedBody := []byte(modifiedBodyStr)
-	// gzip 压缩
-	var buf bytes.Buffer
-	writer := gzip.NewWriter(&buf)
-	defer writer.Close()
+type nopWriteCloser struct {
+	io.Writer
+}
 
-	_, err = writer.Write(modifiedBody)
-	if err != nil {
-		return err
-	}
-	err = writer.Flush()
-	if err != nil {
-		return err
-	}
-	err = writer.Close()
-	if err != nil {
-		return err
-	}
-
-	// 修改 Content-Length 头
-	res.Header.Set("Content-Length", strconv.Itoa(buf.Len()))
-	// 修改响应内容
-	res.Body = io.NopCloser(&buf)
-
+func (nopWriteCloser) Close() error {
 	return nil
 }
 
-func modifyBrBody(res *http.Response, originalScheme string, originalHost string) error {
-	reader := brotli.NewReader(res.Body)
-	var uncompressed bytes.Buffer
-	uncompressed.ReadFrom(reader)
+var (
+	gzipBodyCodec = bodyCodec{
+		newReader: func(r io.Reader) (io.Reader, error) { return gzip.NewReader(r) },
+		newWriter: func(w io.Writer) io.WriteCloser { return gzip.NewWriter(w) },
+	}
+	brBodyCodec = bodyCodec{
+		newReader: func(r io.Reader) (io.Reader, error) { return brotli.NewReader(r), nil },
+		newWriter: func(w io.Writer) io.WriteCloser { return brotli.NewWriter(w) },
+	}
+	plainBodyCodec = bodyCodec{
+		newReader: func(r io.Reader) (io.Reader, error) { return r, nil },
+		newWriter: func(w io.Writer) io.WriteCloser { return nopWriteCloser{w} },
+	}
+	BODY_CODEC_MAP = map[string]bodyCodec{
+		"gzip": gzipBodyCodec,
+		"br":   brBodyCodec,
+	}
+)
 
-	originalBody := uncompressed.String()
+// modifyResBody 按对应压缩方式解压响应体，替换域名后重新压缩写回
+func modifyResBody(res *http.Response, originalScheme string, originalHost string, codec bodyCodec) error {
+	reader, err := codec.newReader(res.Body)
+	if err != nil {
+		return err
+	}
+	if closer, ok := reader.(io.Closer); ok {
+		defer closer.Close()
+	}
 
-	modifiedBodyStr := replaceResBody(originalBody, originalScheme, originalHost)
+	bodyByte, err := io.ReadAll(reader)
+	if err != nil {
+		return err
+	}
+	modifiedBody := []byte(replaceResBody(string(bodyByte), originalScheme, originalHost))
 
-	// 修改响应内容
-	modifiedBody := []byte(modifiedBodyStr)
-	// br 压缩
 	var buf bytes.Buffer
-	writer := brotli.NewWriter(&buf)
-	writer.Write(modifiedBody)
-	writer.Close()
+	writer := codec.newWriter(&buf)
+	if _, err = writer.Write(modifiedBody); err != nil {
+		writer.Close()
+		return err
+	}
+	if err = writer.Close(); err != nil {
+		return err
+	}
 
 	// 修改 Content-Length 头
-	// res.ContentLength = int64(buf.Len())
 	res.Header.Set("Content-Length", strconv.Itoa(buf.Len()))
 	// 修改响应内容
 	res.Body = io.NopCloser(bytes.NewReader(buf.Bytes()))
@@ -359,21 +340,11 @@ func modifyBrBody(res *http.Response, originalScheme string, originalHost string
 	return nil
 }
 
-func modifyDefaultBody(res *http.Response, originalScheme string, originalHost string) error {
-	bodyByte, err := io.ReadAll(res.Body)
-	if err != nil {
-		return err
+func setResCookie(res *http.Response, name string, value string) {
+	ck := &http.Cookie{
+		Name:  name,
+		Value: value,
+		Path:  "/",
 	}
-	originalBody := string(bodyByte)
-	modifiedBodyStr := replaceResBody(originalBody, originalScheme, originalHost)
-	// 修改响应内容
-	modifiedBody := []byte(modifiedBodyStr)
-
-	// 修改 Content-Length 头
-	// res.ContentLength = int64(buf.Len())
-	res.Header.Set("Content-Length", strconv.Itoa(len(modifiedBody)))
-	// 修改响应内容
-	res.Body = io.NopCloser(bytes.NewReader(modifiedBody))
-
-	return nil
+	res.Header.Set("Set-Cookie", ck.String())
 }
