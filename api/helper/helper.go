@@ -3,6 +3,7 @@ package helper
 import (
 	"adams549659584/go-proxy-bingai/common"
 	"encoding/json"
+	"log"
 	"net/http"
 )
 
@@ -21,6 +22,7 @@ func CommonResult(w http.ResponseWriter, code int, msg string, data interface{})
 	w.Header().Set("Content-Type", "application/json")
 	err := json.NewEncoder(w).Encode(res)
 	if err != nil {
+		log.Println("响应写入失败 ：", err)
 		return err
 	}
 	return nil
